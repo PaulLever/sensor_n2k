@@ -65,6 +65,13 @@ uint32_t n2k_can_id(uint32_t pgn, uint8_t priority, uint8_t src);
  */
 int n2k_send_frame(const struct can_frame *frame);
 
+/* can_send() with a NULL callback blocks the caller until the frame is
+ * transmitted (K_FOREVER) — i.e. forever when nothing on the bus ACKs.
+ * Every sender must go through this instead: it queues the frame and returns
+ * (or fails after `timeout` if all TX mailboxes are stuck). */
+int n2k_can_send(const struct device *dev, const struct can_frame *frame,
+		 k_timeout_t timeout);
+
 /*
  * Maximum CAN frames produced by n2k_build_temp_frames().
  * Single-frame PGNs (130312, 130316, 130311) produce 1 frame.

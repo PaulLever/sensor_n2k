@@ -45,6 +45,7 @@ const fs          = require('fs');
 const path        = require('path');
 const { spawn }   = require('child_process');
 const readline    = require('readline');
+const { createMcuHealth } = require('./mcu-health');
 
 const SPI_DEV = process.argv[2] || '/dev/spidev0.0';
 const SK_HOST = process.argv[3] || 'localhost';
@@ -542,6 +543,9 @@ function handleLocalBusCommand(msg) {
       }
       break;
     }
+    case 'mcuResetAck':
+      mcuHealth.ack();
+      break;
     case 'ow_rescan':
       /* Re-run the 1-Wire ROM search on the STM32 (see
        * onewire_request_rescan() in onewire.c). Results come back
@@ -563,6 +567,7 @@ function setupLocalBus() {
 
   wss.on('connection', (sock) => {
     clients.add(sock);
+    sock.send(JSON.stringify({ type: 'busstate', ...mcuHealth.summary() }));
     console.log(`[LocalBus] client connected (${clients.size} total)`);
     sock.on('close', () => {
       clients.delete(sock);
@@ -924,6 +929,7 @@ function dispatchFastPacket(pgn, src, prio, frames) {
  */
 const DIAG_CAN_ID      = 0x1EFFFEF;
 const DIAG2_CAN_ID     = 0x1EFFFEE;
+const DIAG3_CAN_ID     = 0x1EFFFEA;
 const ALARM_BTN_CAN_ID = 0x1EFFFED;
 const ONEWIRE_ROM_REPORT_CAN_ID = 0x1EFFFEC;
 const ONEWIRE_TEMP_SENTINEL     = 0xFE;
@@ -953,6 +959,15 @@ let _bilgeStats = [0, 1, 2, 3].map(() => ({
   state: 0, cycles_1h: 0, on_s_1h: 0, cycles_24h: 0, on_s_24h: 0, cycles_7d: 0, on_s_7d: 0,
 }));
 
+/* Created lazily-safe: sendDelta/_localBusBroadcast are function
+ * declarations / reassigned lets, so wrap them rather than capture. */
+const mcuHealth = createMcuHealth({
+  sendDelta: (delta) => sendDelta({ context: 'vessels.self', ...delta }),
+  broadcast: (obj) => _localBusBroadcast(obj),
+});
+setInterval(() => mcuHealth.tick(), 5000).unref();
+setInterval(() => mcuHealth.republish(), 60000).unref();
+
 function handleDiagFrame(frame) {
   const d = frame.data;
 
@@ -964,6 +979,7 @@ function handleDiagFrame(frame) {
     const rxFrameCount = d[5] | (d[6] << 8);
     const dropCount = d[7];
 
+    mcuHealth.onDiag(d);
     _localBusBroadcast({
       type: 'busstate', canState, claimedSA, saConfirmed, uptimeS, rxFrameCount, dropCount,
     });
@@ -971,9 +987,15 @@ function handleDiagFrame(frame) {
   }
 
   if (frame.id === DIAG2_CAN_ID) {
+    mcuHealth.onDiag2(d);
     _localBusBroadcast({
       type: 'busstate', txErrCnt: d[1], rxErrCnt: d[2], canState: d[3],
     });
+    return true;
+  }
+
+  if (frame.id === DIAG3_CAN_ID) {
+    mcuHealth.onDiag3(d);
     return true;
   }
 

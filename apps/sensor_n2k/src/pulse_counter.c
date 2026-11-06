@@ -3,6 +3,7 @@
 #include "n2k.h"
 #include "spi_bridge.h"
 #include "led.h"
+#include "watchdog.h"
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -23,8 +24,23 @@ static const struct gpio_dt_spec s_gpio[2] = {
 /* ── Per-counter state ───────────────────────────────────────────── */
 #define PC_AVG_MAX  10U
 
+/* Edge-storm guard. The ISR counts every edge; a healthy input can never
+ * exceed the per-window cap below (PC_MAX_RPM with PC_STORM_MARGIN headroom),
+ * so crossing it means noise/chatter (e.g. a tach comparator hunting as the
+ * engine stops). The ISR then masks its own pin so a storm can't starve the
+ * CPU; pc_publish() re-arms it every window. Worst-case CPU cost is one cap's
+ * worth of ISRs per window. Max RPM is deliberately above the engine's 3000
+ * rpm so overspeed still reads; change here to retune. */
+#define PC_MAX_RPM       6000.0f
+#define PC_STW_MAX_MPS     50.0f
+#define PC_STORM_MARGIN     1.5f
+#define PC_MIN_CAP_HZ    1000.0f
+
 struct pc_state {
     atomic_t             count;         /* incremented in ISR                 */
+    volatile uint32_t    limit;         /* max edges per window before trip   */
+    atomic_t             tripped;       /* set by ISR when limit exceeded     */
+    bool                 storm_logged;
     struct gpio_callback cb;
     float                ring[PC_AVG_MAX]; /* circular buffer of Hz samples   */
     uint8_t              head;          /* next write index (0…PC_AVG_MAX-1)  */
@@ -40,7 +56,33 @@ static void pc_isr(const struct device *dev, struct gpio_callback *cb,
     ARG_UNUSED(dev);
     ARG_UNUSED(pins);
     struct pc_state *s = CONTAINER_OF(cb, struct pc_state, cb);
-    atomic_inc(&s->count);
+    uint32_t n = (uint32_t)atomic_inc(&s->count) + 1U;
+
+    if (n > s->limit && atomic_set(&s->tripped, 1) == 0) {
+        gpio_pin_interrupt_configure_dt(&s_gpio[s - s_state], GPIO_INT_DISABLE);
+        watchdog_note_storm();
+    }
+}
+
+#define PC_MIN_RPM 10.0f
+
+static uint32_t pc_edge_limit(const pc_cfg_t *cfg)
+{
+    float max_hz;
+
+    if (cfg->mode == PC_MODE_STW) {
+        float h = (cfg->hz_per_mps > 0.0f) ? cfg->hz_per_mps : 9.33f;
+        max_hz = h * PC_STW_MAX_MPS;
+    } else {
+        float ppr = (cfg->pulses_per_rev > 0.0f) ? cfg->pulses_per_rev : 1.0f;
+        max_hz = PC_MAX_RPM * ppr / 60.0f;
+    }
+    max_hz *= PC_STORM_MARGIN;
+    if (max_hz < PC_MIN_CAP_HZ) { max_hz = PC_MIN_CAP_HZ; }
+
+    uint32_t ms = (cfg->update_ms > 0U) ? cfg->update_ms : 1U;
+    uint32_t lim = (uint32_t)(max_hz * (float)ms * 0.001f);
+    return lim < 8U ? 8U : lim;
 }
 
 /* ── N2K frame builder ───────────────────────────────────────────── */
@@ -49,18 +91,34 @@ static void pc_publish(uint8_t idx)
     const pc_cfg_t  *cfg = &g_sensor_cfg.pulse[idx];
     struct pc_state *s   = &s_state[idx];
 
-    /* Snapshot and reset pulse count */
-    int32_t pulses = (int32_t)atomic_set(&s->count, 0);
-    if (pulses > 0) {
-            LED4G_BLINK(1);
+    watchdog_stage(WD_SLOT_PULSE, 3);
+    /* Snapshot and reset pulse count; re-arm the pin if the storm guard
+     * masked it. Order matters: zero the count and refresh the limit
+     * before re-enabling so stale edges can't re-trip it instantly. */
+    int32_t pulses  = (int32_t)atomic_set(&s->count, 0);
+    bool    tripped = atomic_set(&s->tripped, 0) != 0;
+    s->limit = pc_edge_limit(cfg);
+    if (tripped) {
+        gpio_pin_interrupt_configure_dt(&s_gpio[idx], GPIO_INT_EDGE_RISING);
+        if (!s->storm_logged) {
+            LOG_WRN("PC%u: edge storm (> %u edges/window) — input masked, "
+                    "reporting N/A until it calms down", idx, s->limit);
+            s->storm_logged = true;
+        }
+    } else if (pulses > 0) {
+        LED4G_BLINK(1);
+        s->storm_logged = false;
     }
-    float   hz     = (float)pulses / ((float)cfg->update_ms * 0.001f);
 
-    /* Push Hz into ring buffer (always at full PC_AVG_MAX width) */
-    s->ring[s->head] = hz;
-    s->head = (uint8_t)((s->head + 1U) % PC_AVG_MAX);
-    if (s->filled < PC_AVG_MAX) {
-        s->filled++;
+    if (!tripped) {
+        float hz = (float)pulses / ((float)cfg->update_ms * 0.001f);
+
+        /* Push Hz into ring buffer (always at full PC_AVG_MAX width) */
+        s->ring[s->head] = hz;
+        s->head = (uint8_t)((s->head + 1U) % PC_AVG_MAX);
+        if (s->filled < PC_AVG_MAX) {
+            s->filled++;
+        }
     }
 
     /* Average the most recent min(filled, avg_samples) entries */
@@ -86,6 +144,7 @@ static void pc_publish(uint8_t idx)
         float mps = avg_hz / safe_hz;
         if (mps > 655.35f) { mps = 655.35f; }
         uint16_t raw = (uint16_t)(mps * 100.0f + 0.5f);   /* 0.01 m/s per bit */
+        if (tripped) { raw = 0xFFFFU; }                    /* N/A */
 
         f.id      = n2k_can_id(N2K_PGN_STW, N2K_PRIORITY, n2k_sa_get());
         f.data[0] = 0;               /* SID */
@@ -104,7 +163,11 @@ static void pc_publish(uint8_t idx)
         float safe_ppr = (cfg->pulses_per_rev > 0.0f) ? cfg->pulses_per_rev : 1.0f;
         float rpm = avg_hz * 60.0f / safe_ppr;
         if (rpm > 16383.75f) { rpm = 16383.75f; }
+        /* Below any real engine speed (cranking is >100 rpm): residual
+         * pickup noise on a stopped engine reads as 1-2 rpm. */
+        if (rpm < PC_MIN_RPM) { rpm = 0.0f; }
         uint16_t raw = (uint16_t)(rpm * 4.0f + 0.5f);     /* 0.25 RPM per bit */
+        if (tripped) { raw = 0xFFFFU; }                    /* N/A */
 
         f.id      = n2k_can_id(N2K_PGN_ENGINE_RAPID, N2K_PRIORITY, n2k_sa_get());
         f.data[0] = cfg->engine_instance;
@@ -126,11 +189,14 @@ static void pc_publish(uint8_t idx)
     }
 
     LED4B_BLINK(1);
+    watchdog_stage(WD_SLOT_PULSE, 4);
     int r = n2k_send_frame(&f);
+    watchdog_stage(WD_SLOT_PULSE, 5);
     if (r != 0) {
         LOG_WRN("PC%u: FDCAN TX failed (%d)", idx, r);
     }
     spi_bridge_enqueue(&f);
+    watchdog_stage(WD_SLOT_PULSE, 6);
 }
 
 /* ── Sampling thread — handles both counters ─────────────────────── */
@@ -146,7 +212,11 @@ static void pc_thread(void *a, void *b, void *c)
 
     int64_t next[2] = {0, 0};
 
+    watchdog_register(WD_SLOT_PULSE);
+
     while (1) {
+        watchdog_checkin(WD_SLOT_PULSE);
+        watchdog_stage(WD_SLOT_PULSE, 1);
         int64_t now      = k_uptime_get();
         int64_t sleep_to = now + 2000;  /* max sleep if both disabled */
 
@@ -165,6 +235,7 @@ static void pc_thread(void *a, void *b, void *c)
         }
 
         int64_t sleep_ms = sleep_to - k_uptime_get();
+        watchdog_stage(WD_SLOT_PULSE, 7);
         if (sleep_ms > 0) {
             k_msleep((int32_t)sleep_ms);
         }
@@ -176,8 +247,11 @@ void pulse_counter_reset(uint8_t idx)
 {
     if (idx >= 2U) { return; }
     atomic_set(&s_state[idx].count, 0);
+    atomic_set(&s_state[idx].tripped, 0);
+    s_state[idx].limit  = pc_edge_limit(&g_sensor_cfg.pulse[idx]);
     s_state[idx].head   = 0;
     s_state[idx].filled = 0;
+    gpio_pin_interrupt_configure_dt(&s_gpio[idx], GPIO_INT_EDGE_RISING);
 }
 
 /* ── Public init ─────────────────────────────────────────────────── */
@@ -200,6 +274,7 @@ void pulse_counter_init(const struct device *can_dev)
         gpio_pin_configure_dt(&s_gpio[i], GPIO_INPUT);
 
         atomic_set(&s_state[i].count, 0);
+        s_state[i].limit  = pc_edge_limit(cfg);
         s_state[i].head   = 0;
         s_state[i].filled = 0;
 

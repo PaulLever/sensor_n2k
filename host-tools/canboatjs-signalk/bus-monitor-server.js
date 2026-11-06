@@ -255,6 +255,13 @@ const WEBAPP_HTML = `<!DOCTYPE html>
 <title>sensor_n2k Bus Monitor</title>
 ${SHARED_STYLE}
 <style>
+.mcu-alert { border-radius: 8px; padding: 14px 16px; margin: 0 0 16px; background: #b3261e; color: #fff; }
+.mcu-alert h2 { margin: 0 0 6px; font-size: 1.15em; letter-spacing: .02em; }
+.mcu-alert p { margin: 4px 0; }
+.mcu-alert button { margin-top: 8px; background: #fff; color: #8c1d18; border: 0; border-radius: 6px; padding: 8px 14px; font-weight: 600; cursor: pointer; }
+.mcu-alert.history { background: transparent; color: inherit; border: 1px solid var(--border, #888); }
+.mcu-alert.history h2 { font-size: 1em; }
+.mcu-alert ul { margin: 4px 0 0; padding-left: 1.2em; }
 .pgns { display: none; }
 tr.dev.stale { opacity: 0.5; }
 </style>
@@ -274,6 +281,8 @@ ${navHtml('busmon')}
   display, doesn't show up on its own).
 </p>
 </div>
+
+<div id="mcu-banner"></div>
 
 <div class="card">
 <div class="stat-row" id="health"></div>
@@ -320,8 +329,42 @@ function escapeHtml(s) {
  * clicking a device flashed the PGN list open then instantly closed it. */
 const expandedDevices = {};
 
+function fmtWhen(ts) { return new Date(ts).toLocaleString(); }
+
+function renderMcu(h) {
+  const el = document.getElementById('mcu-banner');
+  let html = '';
+  if (h.mcuSilent) {
+    html += \`<div class="mcu-alert"><h2>SENSOR MCU NOT RESPONDING</h2>
+      <p>No diagnostics since \${fmtWhen(h.mcuSilentSince)} (\${fmtAge(h.mcuSilentSince)}).
+      Engine, bilge and temperature data are not updating. The STM32 is hung or the SPI link is down.</p></div>\`;
+  }
+  if (h.mcuUnackedResets > 0) {
+    const l = h.mcuLastReset || {};
+    html += \`<div class="mcu-alert"><h2>SENSOR MCU RESET: \${h.mcuUnackedResets} unacknowledged</h2>
+      <p>Last: <b>\${escapeHtml(l.cause || '?')}</b> at \${l.ts ? fmtWhen(l.ts) : '?'}.
+      Watchdog resets since logging began: <b>\${h.mcuWatchdogResets}</b>.</p>
+      <button onclick="ackMcu()">Acknowledge</button></div>\`;
+  }
+  const log = h.mcuResetLog || [];
+  if (log.length || h.mcuBootCause) {
+    html += \`<div class="card"><b>MCU resets</b>
+      <span class="pill \${h.mcuWatchdogResets ? 'danger' : 'ok'}">watchdog: \${h.mcuWatchdogResets ?? 0}</span>
+      \${h.mcuStormTrips ? '<span class="pill warn">pulse-input storm trips since boot: ' + h.mcuStormTrips + '</span>' : ''}
+      <span style="color:var(--text-dim)">this boot: \${escapeHtml(h.mcuBootCause || '?')}</span>
+      <ul>\${log.slice().reverse().map(e => '<li>' + fmtWhen(e.ts) + ' — ' + escapeHtml(e.cause) + '</li>').join('')}</ul></div>\`;
+  }
+  el.innerHTML = html;
+}
+
+async function ackMcu() {
+  try { await fetch('/api/mcu-resets/ack', { method: 'POST' }); } catch (e) { alert('Failed: ' + e.message); }
+  fetch('/api/bus').then(r => r.json()).then(renderAndCache);
+}
+
 function render(data) {
   const h = data.busState || {};
+  renderMcu(h);
   document.getElementById('health').innerHTML = \`
     <div class="stat">CAN state <b>\${h.canState ?? '?'}</b> <span class="pill \${h.canState > 0 ? 'danger' : 'ok'}">\${h.canState > 0 ? 'error' : 'ok'}</span></div>
     <div class="stat">TX errors <b>\${h.txErrCnt ?? '?'}</b> \${h.txErrCnt ? '<span class="pill danger">!</span>' : ''}</div>
@@ -439,6 +482,13 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/api/bus') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(snapshot()));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/api/mcu-resets/ack') {
+    const sent = !!localBusWs && localBusWs.readyState === WebSocket.OPEN;
+    if (sent) localBusWs.send(JSON.stringify({ type: 'mcuResetAck' }));
+    res.writeHead(sent ? 200 : 503, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: sent, error: sent ? undefined : 'local bus not connected' }));
     return;
   }
   if (req.method === 'POST' && req.url === '/api/discover') {

@@ -126,7 +126,7 @@ int n2k_send_temp(const struct device *can_dev,
 	frame.data[6] = 0xFFU;
 	frame.data[7] = 0xFFU;
 
-	return can_send(can_dev, &frame, K_MSEC(100), NULL, NULL);
+	return n2k_can_send(can_dev, &frame, K_MSEC(100));
 }
 
 /*
@@ -156,7 +156,7 @@ int n2k_send_temp_ext(const struct device *can_dev,
 	frame.data[6] = 0xFFU;    /* Set Temp N/A */
 	frame.data[7] = 0xFFU;
 
-	return can_send(can_dev, &frame, K_MSEC(100), NULL, NULL);
+	return n2k_can_send(can_dev, &frame, K_MSEC(100));
 }
 
 /* ------------------------------------------------------------------ */
@@ -269,7 +269,7 @@ static void cannot_claim_send(void)
 	for (int i = 0; i < 8; i++) {
 		f.data[i] = (uint8_t)(g_name >> (i * 8));
 	}
-	can_send(s_can, &f, K_MSEC(100), NULL, NULL);
+	n2k_can_send(s_can, &f, K_MSEC(100));
 }
 
 /*
@@ -402,7 +402,7 @@ static void product_info_send(void)
 	f.data[0] = (uint8_t)((seq << 5) | 0x00U);
 	f.data[1] = (uint8_t)sizeof(payload);
 	memcpy(&f.data[2], payload, 6);
-	can_send(s_can, &f, K_MSEC(100), NULL, NULL);
+	n2k_can_send(s_can, &f, K_MSEC(100));
 
 	/* Continuation frames: 7 payload bytes each */
 	size_t  offset = 6;
@@ -416,7 +416,7 @@ static void product_info_send(void)
 		if (chunk < 7U) {
 			memset(&f.data[1 + chunk], 0xFFU, 7U - chunk);
 		}
-		can_send(s_can, &f, K_MSEC(100), NULL, NULL);
+		n2k_can_send(s_can, &f, K_MSEC(100));
 		offset += chunk;
 		fn++;
 	}
@@ -779,7 +779,7 @@ void n2k_send_iso_request(uint32_t requested_pgn)
 	for (int i = 3; i < 8; i++) {
 		f.data[i] = 0xFFU;   /* pad, standard ISO 11783/N2K convention */
 	}
-	can_send(s_can, &f, K_MSEC(100), NULL, NULL);
+	n2k_can_send(s_can, &f, K_MSEC(100));
 }
 
 void n2k_discover_devices(void)
@@ -808,12 +808,23 @@ static void discover_fn(void *a, void *b, void *c)
 	}
 }
 
+static void tx_noop_cb(const struct device *dev, int error, void *user_data)
+{
+	ARG_UNUSED(dev); ARG_UNUSED(error); ARG_UNUSED(user_data);
+}
+
+int n2k_can_send(const struct device *dev, const struct can_frame *frame,
+		 k_timeout_t timeout)
+{
+	return can_send(dev, frame, timeout, tx_noop_cb, NULL);
+}
+
 int n2k_send_frame(const struct can_frame *frame)
 {
 	if (s_can == NULL) {
 		return -ENODEV;
 	}
-	return can_send(s_can, frame, K_MSEC(100), NULL, NULL);
+	return n2k_can_send(s_can, frame, K_MSEC(100));
 }
 
 int n2k_build_temp_frames(uint8_t pgn_id, uint8_t instance, uint8_t source,

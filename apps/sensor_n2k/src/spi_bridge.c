@@ -1,5 +1,6 @@
 #include "spi_bridge.h"
 #include "n2k.h"
+#include "watchdog.h"
 #include "sensor_config.h"
 
 #include <string.h>
@@ -207,7 +208,7 @@ static void inject_block(const uint8_t *blk)
 			continue;
 		}
 
-		can_send(s_can_dev, &f, K_MSEC(10), NULL, NULL);
+		n2k_can_send(s_can_dev, &f, K_MSEC(10));
 	}
 }
 
@@ -302,10 +303,18 @@ static void bridge_thread(void *a, void *b, void *c)
  *   [1] TX error counter (struct can_bus_err_cnt.tx_err_cnt)
  *   [2] RX error counter (struct can_bus_err_cnt.rx_err_cnt)
  *   [3] CAN state — redundant with DIAG_CAN_ID's [1], cheap to include
- *   [4..7] reserved
+ *   [4] reset cause of THIS boot (WD_CAUSE_* bits, watchdog.h; bit0 = IWDG)
+ *   [5] boot id — +1 every MCU boot (retained RAM), wraps at 256
+ *   [6] watchdog resets since power-up, saturating at 0xFF
+ *   [7] pulse-input edge-storm trips since power-up, saturating at 0xFF
  */
 #define DIAG_CAN_ID   0x1EFFFEFUL
 #define DIAG2_CAN_ID  0x1EFFFEEUL
+/* DIAG3 'F' (0x46): post-mortem of the previous boot's watchdog stall.
+ *   [1] stalled-slot bitmask (0 = previous boot did not stall)
+ *   [2..5] last progress stage of slots 0..3 (watchdog_stage())
+ *   [6] worst check-in age in s, [7] uptime in s (low byte) at detection */
+#define DIAG3_CAN_ID  0x1EFFFEAUL
 #define DIAG_INTERVAL K_SECONDS(2)
 
 K_THREAD_STACK_DEFINE(diag_stack, 1024);
@@ -315,8 +324,11 @@ static void diag_thread(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
 
+	watchdog_register(WD_SLOT_DIAG);
+
 	while (1) {
 		k_sleep(DIAG_INTERVAL);
+		watchdog_checkin(WD_SLOT_DIAG);
 
 		enum can_state cs = CAN_STATE_STOPPED;
 		struct can_bus_err_cnt err_cnt = {0};
@@ -357,7 +369,25 @@ static void diag_thread(void *a, void *b, void *c)
 		f2.data[1] = err_cnt.tx_err_cnt;
 		f2.data[2] = err_cnt.rx_err_cnt;
 		f2.data[3] = (uint8_t)cs;   /* redundant with DIAG_CAN_ID, cheap to include */
+		f2.data[4] = watchdog_reset_cause();
+		f2.data[5] = watchdog_boot_id();
+		f2.data[6] = watchdog_wdt_resets();
+		f2.data[7] = watchdog_storm_trips();
 		spi_bridge_enqueue(&f2);
+
+		struct can_frame f3 = {0};
+
+		f3.id      = DIAG3_CAN_ID;
+		f3.flags   = CAN_FRAME_IDE;
+		f3.dlc     = 8;
+		f3.data[0] = 0x46U;
+		f3.data[1] = watchdog_prev_stall_mask();
+		for (uint8_t i = 0; i < 4U; i++) {
+			f3.data[2 + i] = watchdog_prev_stage(i);
+		}
+		f3.data[6] = watchdog_prev_stall_age_s();
+		f3.data[7] = watchdog_prev_stall_tstate();
+		spi_bridge_enqueue(&f3);
 	}
 }
 

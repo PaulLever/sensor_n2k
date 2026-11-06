@@ -30,4 +30,5 @@ target_sources(app PRIVATE
     src/pulse_counter.c
     src/alarm_io.c
     src/bilge.c
+    src/watchdog.c
 )

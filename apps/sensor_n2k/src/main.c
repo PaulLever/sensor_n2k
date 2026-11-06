@@ -6,6 +6,7 @@
 #include "sensor_config.h"
 #include "spi_bridge.h"
 #include "alarm_io.h"
+#include "watchdog.h"
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -292,6 +293,7 @@ int main(void)
 {
 	int ret;
 
+	watchdog_init();   /* first: latch reset cause, start IWDG */
 	init_leds();
 	led3r_blink(10);
 	led4g_blink(10);
