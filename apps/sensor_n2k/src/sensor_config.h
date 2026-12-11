@@ -248,6 +248,11 @@ typedef struct {
 #define CFG_PARAM_ALARM_LED      0x41U  /* d[0]=state (0=off,1=on,2=blink) */
 #define CFG_PARAM_ALARM_STOP     0x42U  /* no payload */
 
+/* Host status for the LED matrix (transient, not persisted). d[0] bits:
+ *   0 gateway reachable   1 internet reachable   2 Tailscale running
+ *   3 Signal K up         4 link outage in progress (netwatch) */
+#define CFG_PARAM_HOST_STATUS    0x50U
+
 /* On-demand bus/device discovery — no payload. Triggers n2k_discover_devices()
  * (broadcast ISO Request for PGN 60928), same mechanism as the slow periodic
  * poll in n2k.c, just immediate instead of waiting up to DISCOVER_INTERVAL. */

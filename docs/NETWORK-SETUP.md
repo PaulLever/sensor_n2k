@@ -203,6 +203,33 @@ as the setup AP (one place where the hotspot flags live), just with
 
 ---
 
+## Link watchdog (automatic reconnect)
+
+`netwatch.js` runs inside the netconfig service and recovers the case the
+setup AP cannot: wlan0 stays associated but the data path is dead (gateway
+unreachable, Tailscale offline) until the board is rebooted.
+
+Every 15 s it pings the default gateway on wlan0, then 1.1.1.1 / 8.8.8.8.
+
+| Situation | Action |
+|---|---|
+| Gateway unreachable for 4 probes (~1 min) | 1. `nmcli con up` the current profile |
+| still down 90 s later | 2. Wi-Fi radio off/on, then reconnect |
+| still down 90 s later | 3. restart wpa_supplicant + NetworkManager (repeated every 10 min) |
+| down for 20 min and uptime > 30 min | reboot |
+| Gateway fine, internet dead 5 min | re-associate once per 10 min (upstream fault, nothing else helps) |
+| Network fine, Tailscale not `Running` for 3 checks | restart tailscaled (once per 10 min) |
+
+It does nothing while a WiFi switch is pending or while wlan0 hosts an AP.
+Events (with wall time and uptime, since the board has no RTC) are kept in
+`/etc/sensor_n2k/netwatch.json` and served at `http://<board>:3005/api/netwatch`
+(also under `link_watchdog` in `/api/status`).
+
+Tune or disable it via the `link_watchdog` block in
+`/etc/sensor_n2k/netconfig.json` (`enabled`, `fail_threshold`,
+`reboot_after_minutes` — 0 = never reboot, `tailscale_restart`, ...), then
+`systemctl restart sensor-n2k-netconfig`.
+
 ## Out of scope for v1: a physical setup button
 
 `bridge.js` already broadcasts `{type:'button'}` on the local bus, and

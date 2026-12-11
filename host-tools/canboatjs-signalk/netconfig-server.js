@@ -56,6 +56,7 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { SHARED_STYLE, navHtml } = require('./shared-ui');
+const { createNetWatch, DEFAULTS: NETWATCH_DEFAULTS } = require('./netwatch');
 
 const PORT = 3005;
 const CONFIG_DIR = '/etc/sensor_n2k';
@@ -114,6 +115,9 @@ const DEFAULT_NETCONFIG = {
    * new network and hit Confirm, short enough not to leave the boat
    * offline for long if it went wrong. */
   watchdog_seconds: 45,
+  /* Reconnects Wi-Fi / restarts Tailscale when the link goes dead while
+   * still associated — see netwatch.js for the escalation steps. */
+  link_watchdog: { ...NETWATCH_DEFAULTS },
   /* Feature 4 (2.4GHz bridge AP) — off until the hardware spike in
    * wifiCapabilities() says the radio can do AP+STA concurrently, or
    * until a USB dongle is present as a separate ifname. */
@@ -147,6 +151,7 @@ function loadNetConfig() {
         hotspot: { ...DEFAULT_NETCONFIG.hotspot, ...(raw.hotspot || {}) },
         auto_fallback: { ...DEFAULT_NETCONFIG.auto_fallback, ...(raw.auto_fallback || {}) },
         watchdog_seconds: raw.watchdog_seconds || DEFAULT_NETCONFIG.watchdog_seconds,
+        link_watchdog: { ...DEFAULT_NETCONFIG.link_watchdog, ...(raw.link_watchdog || {}) },
         bridge: { ...DEFAULT_NETCONFIG.bridge, ...(raw.bridge || {}) },
       };
     }
@@ -965,6 +970,7 @@ async function statusPayload() {
     },
     auto_fallback: g_cfg.auto_fallback,
     watchdog_seconds: g_cfg.watchdog_seconds,
+    link_watchdog: netwatch.summary(),
     pending: pendingSwitch
       ? { ...pendingSwitch, secondsLeft: Math.max(0, Math.round((pendingSwitch.expiresAt - Date.now()) / 1000)) }
       : null,
@@ -974,6 +980,11 @@ async function statusPayload() {
 async function handleApi(req, res, url) {
   if (req.method === 'GET' && url.pathname === '/api/status') {
     json(res, 200, await statusPayload());
+    return true;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/netwatch') {
+    json(res, 200, netwatch.summary());
     return true;
   }
 
@@ -1732,5 +1743,14 @@ async function bridgeStartup() {
  * whatever it was guarding either succeeded (and we're running fine) or
  * failed (and NetworkManager's own autoconnect has had its turn). Firing
  * it now would yank a working network out from under a running board. */
-disarmWatchdog().then(bootFallback);
+const netwatch = createNetWatch({
+  run,
+  iface: WIFI_IFACE,
+  getCfg: () => g_cfg.link_watchdog,
+  isBusy: () => !!pendingSwitch,
+  activeProfile,
+  isApProfile,
+});
+
+disarmWatchdog().then(bootFallback).then(() => netwatch.start());
 bridgeStartup();

@@ -31,4 +31,5 @@ target_sources(app PRIVATE
     src/alarm_io.c
     src/bilge.c
     src/watchdog.c
+    src/status_matrix.c
 )

@@ -1,3 +1,4 @@
+#include "status_matrix.h"
 #include "onewire.h"
 #include "sensor_config.h"
 #include "n2k.h"
@@ -82,6 +83,14 @@ static struct w1_slave_config s_slaves[MAX_OW_SENSORS];
 static uint8_t s_slave_count;
 
 static atomic_t s_rescan_requested;
+static atomic_t s_ow_enabled;   /* enabled slots in the last poll cycle */
+static atomic_t s_ow_valid;     /* ...of which produced a reading */
+
+void onewire_health(uint8_t *enabled, uint8_t *valid)
+{
+	*enabled = (uint8_t)atomic_get(&s_ow_enabled);
+	*valid   = (uint8_t)atomic_get(&s_ow_valid);
+}
 
 void onewire_request_rescan(void)
 {
@@ -92,6 +101,7 @@ void onewire_request_rescan(void)
  * logic they're grouped with) — forward-declared here because do_scan()
  * needs them and is defined earlier in the file, before report_roms(). */
 static int convert_all(void);
+static int convert_all_locked(void);
 static int read_sensor(uint8_t idx, float *temp_c_out);
 
 /* ── ROM search callback ─────────────────────────────────────────── */
@@ -171,8 +181,10 @@ static void report_roms(const float *temps, const bool *temp_valid)
 static void do_scan(void)
 {
     s_slave_count = 0;
+    status_matrix_pause(true);   /* 1-Wire bit timing is microsecond-tight */
     int found = w1_search_bus(w1_dev, W1_CMD_SEARCH_ROM, W1_SEARCH_ALL_FAMILIES,
                                search_cb, &s_slave_count);
+    status_matrix_pause(false);
     if (found < 0) {
         LOG_ERR("1-wire: bus search error (%d)", found);
     } else {
@@ -216,6 +228,14 @@ static int resolve_slave_index(const ow_slot_cfg_t *slot, uint8_t slot_idx)
 /* ── Broadcast CONVERT T to all sensors via SKIP ROM ─────────────── */
 static int convert_all(void)
 {
+    status_matrix_pause(true);
+    int r = convert_all_locked();
+    status_matrix_pause(false);
+    return r;
+}
+
+static int convert_all_locked(void)
+{
     w1_lock_bus(w1_dev);
 
     int ret = w1_reset_bus(w1_dev);
@@ -242,7 +262,9 @@ static int read_sensor(uint8_t idx, float *temp_c_out)
     uint8_t sp[DS18B20_SP_LEN];
 
     /* w1_write_read: lock → reset+MATCH ROM → write cmd → read sp → unlock */
+    status_matrix_pause(true);
     int ret = w1_write_read(w1_dev, &s_slaves[idx], &cmd, 1, sp, sizeof(sp));
+    status_matrix_pause(false);
     if (ret != 0) {
         return ret;
     }
@@ -296,7 +318,9 @@ void onewire_thread(void *unused0, void *unused1, void *unused2)
             if (!s->test_mode && resolve_slave_index(s, i) >= 0) { real_slots++; }
         }
 
+        atomic_set(&s_ow_enabled, any_enabled);
         if (any_enabled == 0) {
+            atomic_set(&s_ow_valid, 0);
             k_sleep(K_MSEC(poll_ms));
             continue;
         }
@@ -308,6 +332,7 @@ void onewire_thread(void *unused0, void *unused1, void *unused2)
             int ret = convert_all();
             if (ret != 0) {
                 LOG_WRN("1-wire: CONVERT T failed (%d)", ret);
+                atomic_set(&s_ow_valid, 0);
                 k_sleep(K_MSEC(poll_ms));
                 continue;
             }
@@ -316,6 +341,7 @@ void onewire_thread(void *unused0, void *unused1, void *unused2)
         }
 
         /* Step 3: read or inject test value, then emit N2K frame */
+        uint8_t valid_slots = 0;
         for (uint8_t i = 0; i < MAX_OW_SENSORS; i++) {
             const ow_slot_cfg_t *slot = &cfg->slot[i];
             if (!slot->enabled) { continue; }
@@ -351,6 +377,7 @@ void onewire_thread(void *unused0, void *unused1, void *unused2)
                         slot->n2k_source, slot->n2k_instance);
             }
 
+            valid_slots++;
             float temp_k = temp_c + KELVIN_OFFSET;
 
             struct can_frame frames[N2K_TEMP_MAX_FRAMES];
@@ -370,6 +397,8 @@ void onewire_thread(void *unused0, void *unused1, void *unused2)
                 }
             }
         }
+
+        atomic_set(&s_ow_valid, valid_slots);
 
         /* Step 4: sleep for remaining poll time */
         int64_t elapsed  = k_uptime_get() - t0;

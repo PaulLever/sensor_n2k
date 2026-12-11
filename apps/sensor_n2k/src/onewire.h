@@ -1,6 +1,8 @@
 #ifndef ONEWIRE_H_
 #define ONEWIRE_H_
 
+#include <stdint.h>
+
 /* 1-Wire / DS18B20 thread entry — sensor data goes to the SPI bridge. */
 void onewire_thread(void *unused0, void *unused1, void *unused2);
 
@@ -15,5 +17,8 @@ void onewire_thread(void *unused0, void *unused1, void *unused2);
  * assigning a slot to a sensor's ROM ID or replacing a failed one.
  */
 void onewire_request_rescan(void);
+
+/* Slots enabled in the last poll cycle and how many of them gave a reading. */
+void onewire_health(uint8_t *enabled, uint8_t *valid);
 
 #endif /* ONEWIRE_H_ */

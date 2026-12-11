@@ -1,6 +1,8 @@
 #ifndef SPI_BRIDGE_H_
 #define SPI_BRIDGE_H_
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <zephyr/drivers/can.h>
 
 /*
@@ -38,6 +40,13 @@
  * @return 0 on success, negative errno on failure.
  */
 int spi_bridge_init(const struct device *can_dev);
+
+/* True if a CRC-valid block arrived from Linux in the last 10 s. */
+bool spi_bridge_host_alive(void);
+/* enum can_state of FDCAN1 as uint8_t (0 active .. 4 stopped). */
+uint8_t spi_bridge_can_state(void);
+/* Frames received from the N2K bus since boot (wraps at 65536). */
+uint16_t spi_bridge_rx_count(void);
 
 /**
  * Attach the catch-all CAN RX filter.  Must be called AFTER

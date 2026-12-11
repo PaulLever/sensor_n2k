@@ -101,6 +101,20 @@
 	};
 };
 
+/* LED matrix: charlieplexed on PF0..PF10, scanned from TIM17 (status_matrix.c) */
+&gpiof {
+	status = "okay";
+};
+
+&timers17 {
+	status = "okay";
+	st,prescaler = <4>;
+
+	counter_matrix: counter {
+		status = "okay";
+	};
+};
+
 &gpioh {
 	status = "okay";
 };

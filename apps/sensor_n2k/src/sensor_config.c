@@ -1,3 +1,4 @@
+#include "status_matrix.h"
 #include "sensor_config.h"
 #include "alarm_io.h"
 #include "onewire.h"
@@ -285,6 +286,7 @@ void sensor_config_update(uint8_t param_id, const uint8_t *d, uint8_t len)
     case CFG_PARAM_DISCOVER_DEVICES: n2k_discover_devices(); break;
     case CFG_PARAM_REQUEST_PRODUCT_INFO: n2k_request_product_info(); break;
     case CFG_PARAM_OW_RESCAN: onewire_request_rescan(); break;
+    case CFG_PARAM_HOST_STATUS: status_matrix_set_host(d[0]); break;
     /* Bilge pump monitor */
     case CFG_PARAM_BILGE0_ENABLED: g_sensor_cfg.bilge.enabled[0] = (d[0] != 0); break;
     case CFG_PARAM_BILGE1_ENABLED: g_sensor_cfg.bilge.enabled[1] = (d[0] != 0); break;

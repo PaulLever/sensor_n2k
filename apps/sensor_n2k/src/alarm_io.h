@@ -1,6 +1,7 @@
 #ifndef ALARM_IO_H_
 #define ALARM_IO_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /*
@@ -38,6 +39,9 @@ void alarm_io_set_buzzer(uint8_t pattern, uint8_t volume);
 
 /** state: 0=off, 1=on, 2=blink. */
 void alarm_io_set_led(uint8_t state);
+
+/* True while the host is driving the alarm LED (steady or blinking). */
+bool alarm_io_alarm_active(void);
 
 /** Silence buzzer and LED immediately. */
 void alarm_io_stop_all(void);

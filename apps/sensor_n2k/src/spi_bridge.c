@@ -102,6 +102,7 @@ static void set_rdy(int level)
 CAN_MSGQ_DEFINE(can_rx_msgq, 32);
 
 static atomic_t s_rx_count;
+static volatile int64_t s_last_host_block_ms = -100000;
 
 static void can_rx_thread_fn(void *a, void *b, void *c)
 {
@@ -182,6 +183,7 @@ static void inject_block(const uint8_t *blk)
 		return;
 	}
 
+	s_last_host_block_ms = k_uptime_get();
 	LED3B_BLINK(1);
 	
 	uint8_t count = blk[2];
@@ -267,6 +269,29 @@ static void bridge_thread(void *a, void *b, void *c)
 		seq++;
 		pack_block(seq);
 	}
+}
+
+/* Status accessors for status_matrix.c */
+bool spi_bridge_host_alive(void)
+{
+	return (k_uptime_get() - s_last_host_block_ms) < 10000;
+}
+
+uint8_t spi_bridge_can_state(void)
+{
+	enum can_state cs = CAN_STATE_STOPPED;
+	struct can_bus_err_cnt err_cnt;
+
+	if (s_can_dev == NULL) {
+		return (uint8_t)CAN_STATE_STOPPED;
+	}
+	can_get_state(s_can_dev, &cs, &err_cnt);
+	return (uint8_t)cs;
+}
+
+uint16_t spi_bridge_rx_count(void)
+{
+	return (uint16_t)atomic_get(&s_rx_count);
 }
 
 /* ------------------------------------------------------------------ */

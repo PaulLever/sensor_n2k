@@ -114,8 +114,20 @@ void alarm_io_set_buzzer(uint8_t pattern, uint8_t volume)
 	s_buzzer_pattern = pattern;
 }
 
+static volatile int64_t s_led_last_on_ms = -100000;
+
+/* The host blinks the LED by sending on/off commands, so "alarming" means
+ * the LED was commanded on within the last 2.5 s. */
+bool alarm_io_alarm_active(void)
+{
+	return (k_uptime_get() - s_led_last_on_ms) < 2500;
+}
+
 void alarm_io_set_led(uint8_t state)
 {
+	if (state != 0) {
+		s_led_last_on_ms = k_uptime_get();
+	}
 	switch (state) {
 	case 0: gpio_pin_set_dt(&led, 0); break;
 	case 1: gpio_pin_set_dt(&led, 1); break;

@@ -5,6 +5,7 @@
 #include "pulse_counter.h"
 #include "sensor_config.h"
 #include "spi_bridge.h"
+#include "status_matrix.h"
 #include "alarm_io.h"
 #include "watchdog.h"
 
@@ -299,6 +300,7 @@ int main(void)
 	led4g_blink(10);
 
 	alarm_io_init();
+	status_matrix_init();
 
 
 #if 0
@@ -392,6 +394,8 @@ int main(void)
 	pulse_counter_init(can_dev);   /* starts thread only if a counter is enabled */
 
 	bilge_init(can_dev);
+
+	status_matrix_set_boot(false);
 
 	return 0;
 }

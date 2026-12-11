@@ -129,6 +129,7 @@ const P = {
   OW_RESCAN: 0x49,
   BILGE0_ENABLED: 0x4A, BILGE1_ENABLED: 0x4B, BILGE2_ENABLED: 0x4C, BILGE3_ENABLED: 0x4D,
   BILGE_SWITCH_INSTANCE: 0x4E, BILGE_DEBOUNCE_MS: 0x4F,
+  HOST_STATUS: 0x50,
   SAVE_NVS:   0xFF,
 };
 
@@ -966,6 +967,32 @@ const mcuHealth = createMcuHealth({
   broadcast: (obj) => _localBusBroadcast(obj),
 });
 setInterval(() => mcuHealth.tick(), 5000).unref();
+
+/* Network state for the STM32's LED matrix (CFG_PARAM_HOST_STATUS 0x50).
+ * Bits: 0 gateway, 1 internet, 2 Tailscale, 3 Signal K, 4 link outage. */
+function pushHostStatus() {
+  const req = require('http').get('http://127.0.0.1:3005/api/netwatch', { timeout: 3000 }, (res) => {
+    let body = '';
+    res.on('data', (d) => { body += d; });
+    res.on('end', () => {
+      try {
+        const nw = JSON.parse(body);
+        const p = nw.lastProbe || {};
+        if (!p.at || Date.now() - p.at > 60000) { return; }   /* stale: let the matrix show "unknown" */
+        let flags = 0;
+        if (p.kind === 'ok' || p.kind === 'internet') { flags |= 0x01; }
+        if (p.kind === 'ok') { flags |= 0x02; }
+        if (p.kind === 'ok' && nw.tailscale === 'Running') { flags |= 0x04; }
+        if (ws && ws.readyState === WebSocket.OPEN) { flags |= 0x08; }
+        if (nw.outageActive) { flags |= 0x10; }
+        txQueue.push(cfgFrame(P.HOST_STATUS, [flags]));
+      } catch (e) { /* netwatch not up yet */ }
+    });
+  });
+  req.on('timeout', () => req.destroy());
+  req.on('error', () => {});
+}
+setInterval(pushHostStatus, 5000).unref();
 setInterval(() => mcuHealth.republish(), 60000).unref();
 
 function handleDiagFrame(frame) {

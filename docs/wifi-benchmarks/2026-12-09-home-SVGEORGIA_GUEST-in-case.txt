@@ -1,0 +1,29 @@
+== incase  Wed Dec  9 07:26:03 PM UTC 2026  gw=192.168.87.1
+-- link (fresh scan)
+yes:SVGEORGIA_GUEST:90\:CA\:FA\:1B\:3C\:CF:149:5745 MHz:270 Mbit/s:80
+-- counters before
+rx_bytes 625128
+tx_bytes 711344
+rx_errors 0
+tx_errors 0
+tx_dropped 0
+-- ping gateway x100
+100 packets transmitted, 100 received, 0% packet loss, time 19875ms
+rtt min/avg/max/mdev = 5.659/19.047/29.698/5.982 ms
+-- download 10MB x3 (Mbit/s)
+47.34 Mbit/s  http=200 t=1.689770
+50.41 Mbit/s  http=200 t=1.586911
+46.15 Mbit/s  http=200 t=1.733655
+-- upload 3MB x3 (Mbit/s)
+8.06 Mbit/s  http=200 t=2.977446
+19.88 Mbit/s  http=200 t=1.207293
+10.73 Mbit/s  http=200 t=2.236771
+-- link after
+yes:SVGEORGIA_GUEST:90\:CA\:FA\:1B\:3C\:CF:149:5745 MHz:270 Mbit/s:80
+-- counters after
+rx_bytes 32588736
+tx_bytes 10707150
+rx_errors 0
+tx_errors 0
+tx_dropped 0
+DONE
