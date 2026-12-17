@@ -70,6 +70,7 @@ const APPS = [
   { label: 'Network', desc: 'WiFi setup, switching, setup access point', port: 3005 },
   { label: 'Updates', desc: 'App + Zephyr firmware updates and rollback', port: 3006 },
   { label: 'Signal K', desc: 'Marine data server / admin UI', port: 3000, newTab: true },
+  { label: 'Grafana', desc: '3-day engine and transmission temperature graphs', port: 3020, newTab: true },
 ];
 
 function renderLinks() {

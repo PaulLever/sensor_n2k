@@ -31,6 +31,7 @@ const APPS = [
   { id: 'netconfig', label: 'Network', port: 3005, path: '/' },
   { id: 'ota', label: 'Updates', port: 3006, path: '/' },
   { id: 'signalk', label: 'Signal K', port: 3000, path: '/' },
+  { id: 'grafana', label: 'Grafana', port: 3020, path: '/' },
 ];
 
 /* Dark mode matters more than usual here — this runs on a boat, and a
@@ -204,7 +205,7 @@ function navHtml(active) {
    * Signal K updates, unlike patching its UI) — going home is just
    * switching tabs instead of unwinding its history. */
   const links = APPS.map(a =>
-    `<a class="navlink${a.id === active ? ' active' : ''}" data-port="${a.port}" href="#"${a.id === 'signalk' ? ' target="_blank" rel="noopener"' : ''}>${a.label}</a>`
+    `<a class="navlink${a.id === active ? ' active' : ''}" data-port="${a.port}" href="#"${(a.id === 'signalk' || a.id === 'grafana') ? ' target="_blank" rel="noopener"' : ''}>${a.label}</a>`
   ).join('\n');
   return `<nav class="topnav"><div class="wrap">
 <span class="brand">UNO<span class="dot">Q</span> N2K</span>

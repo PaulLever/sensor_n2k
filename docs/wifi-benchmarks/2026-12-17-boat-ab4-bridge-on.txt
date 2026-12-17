@@ -1,0 +1,31 @@
+== ab4-bridge-on  Thu Dec 17 01:35:56 AM UTC 2026  gw=10.1.44.1
+-- link (fresh scan)
+yes:UNOQ-Bridge:2A\:50\:F2\:BB\:C8\:63:6:2437 MHz:0 Mbit/s:0
+yes:Port Ludlow Marina 5g:04\:18\:D6\:E4\:79\:58:40:5200 MHz:130 Mbit/s:39
+-- counters before
+rx_bytes 837904196
+tx_bytes 252686212
+rx_errors 0
+tx_errors 0
+tx_dropped 166
+-- ping gateway x100
+100 packets transmitted, 99 received, 1% packet loss, time 19874ms
+rtt min/avg/max/mdev = 1.144/26.120/194.901/30.325 ms
+-- download 10MB x3 (Mbit/s)
+1.19 Mbit/s  http=200 t=60.000382
+1.07 Mbit/s  http=200 t=60.000551
+1.00 Mbit/s  http=200 t=60.000306
+-- upload 3MB x3 (Mbit/s)
+0.84 Mbit/s  http=200 t=28.667206
+1.48 Mbit/s  http=200 t=16.198402
+1.30 Mbit/s  http=200 t=18.529726
+-- link after
+yes:UNOQ-Bridge:2A\:50\:F2\:BB\:C8\:63:6:2437 MHz:0 Mbit/s:0
+yes:Port Ludlow Marina 5g:04\:18\:D6\:E4\:79\:58:40:5200 MHz:130 Mbit/s:44
+-- counters after
+rx_bytes 864000396
+tx_bytes 263191351
+rx_errors 0
+tx_errors 0
+tx_dropped 166
+DONE

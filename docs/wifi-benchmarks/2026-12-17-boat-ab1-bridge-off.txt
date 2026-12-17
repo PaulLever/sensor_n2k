@@ -1,0 +1,29 @@
+== ab1-bridge-off  Thu Dec 17 01:26:45 AM UTC 2026  gw=10.1.44.1
+-- link (fresh scan)
+yes:Port Ludlow Marina 5g:04\:18\:D6\:E4\:79\:58:40:5200 MHz:130 Mbit/s:42
+-- counters before
+rx_bytes 754765379
+tx_bytes 220924942
+rx_errors 0
+tx_errors 0
+tx_dropped 150
+-- ping gateway x100
+100 packets transmitted, 98 received, 2% packet loss, time 19866ms
+rtt min/avg/max/mdev = 1.102/49.511/366.155/62.055 ms, pipe 2
+-- download 10MB x3 (Mbit/s)
+5.06 Mbit/s  http=200 t=15.805829
+11.74 Mbit/s  http=200 t=6.811490
+4.54 Mbit/s  http=200 t=17.624624
+-- upload 3MB x3 (Mbit/s)
+5.89 Mbit/s  http=200 t=4.076168
+5.25 Mbit/s  http=200 t=4.574745
+3.31 Mbit/s  http=200 t=7.253101
+-- link after
+yes:Port Ludlow Marina 5g:04\:18\:D6\:E4\:79\:58:40:5200 MHz:130 Mbit/s:34
+-- counters after
+rx_bytes 786522068
+tx_bytes 231484503
+rx_errors 0
+tx_errors 0
+tx_dropped 150
+DONE

@@ -57,6 +57,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { SHARED_STYLE, navHtml } = require('./shared-ui');
 const { createNetWatch, DEFAULTS: NETWATCH_DEFAULTS } = require('./netwatch');
+const { createBridgeWatch, DEFAULTS: BRIDGEWATCH_DEFAULTS } = require('./bridgewatch');
 
 const PORT = 3005;
 const CONFIG_DIR = '/etc/sensor_n2k';
@@ -118,6 +119,8 @@ const DEFAULT_NETCONFIG = {
   /* Reconnects Wi-Fi / restarts Tailscale when the link goes dead while
    * still associated — see netwatch.js for the escalation steps. */
   link_watchdog: { ...NETWATCH_DEFAULTS },
+  /* Bridge AP recovery watchdog + client/radio event log — see bridgewatch.js. */
+  bridge_watchdog: { ...BRIDGEWATCH_DEFAULTS },
   /* Feature 4 (2.4GHz bridge AP) — off until the hardware spike in
    * wifiCapabilities() says the radio can do AP+STA concurrently, or
    * until a USB dongle is present as a separate ifname. */
@@ -152,6 +155,7 @@ function loadNetConfig() {
         auto_fallback: { ...DEFAULT_NETCONFIG.auto_fallback, ...(raw.auto_fallback || {}) },
         watchdog_seconds: raw.watchdog_seconds || DEFAULT_NETCONFIG.watchdog_seconds,
         link_watchdog: { ...DEFAULT_NETCONFIG.link_watchdog, ...(raw.link_watchdog || {}) },
+        bridge_watchdog: { ...DEFAULT_NETCONFIG.bridge_watchdog, ...(raw.bridge_watchdog || {}) },
         bridge: { ...DEFAULT_NETCONFIG.bridge, ...(raw.bridge || {}) },
       };
     }
@@ -971,6 +975,7 @@ async function statusPayload() {
     auto_fallback: g_cfg.auto_fallback,
     watchdog_seconds: g_cfg.watchdog_seconds,
     link_watchdog: netwatch.summary(),
+    bridge_watchdog: bridgewatch.summary(false),
     pending: pendingSwitch
       ? { ...pendingSwitch, secondsLeft: Math.max(0, Math.round((pendingSwitch.expiresAt - Date.now()) / 1000)) }
       : null,
@@ -985,6 +990,23 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'GET' && url.pathname === '/api/netwatch') {
     json(res, 200, netwatch.summary());
+    return true;
+  }
+
+  /* Bridge AP: associated clients, ap0 counters, uplink roams, radio errors,
+   * recovery history (+ a 1 h sample ring with ?detail=1). */
+  if (req.method === 'GET' && url.pathname === '/api/bridge/watch') {
+    json(res, 200, bridgewatch.summary(url.searchParams.get('detail') === '1'));
+    return true;
+  }
+  if (req.method === 'POST' && url.pathname === '/api/bridge/watch/expect') {
+    const r = bridgewatch.expectClient(url.searchParams.get('mac'), url.searchParams.get('label'));
+    json(res, r.ok ? 200 : 400, r);
+    return true;
+  }
+  if (req.method === 'POST' && url.pathname === '/api/bridge/watch/recover') {
+    const r = await bridgewatch.manualRecover(parseInt(url.searchParams.get('step') || '1', 10));
+    json(res, r.ok ? 200 : 409, r);
     return true;
   }
 
@@ -1752,5 +1774,21 @@ const netwatch = createNetWatch({
   isApProfile,
 });
 
-disarmWatchdog().then(bootFallback).then(() => netwatch.start());
+const bridgewatch = createBridgeWatch({
+  run,
+  nm,
+  getCfg: () => g_cfg.bridge_watchdog,
+  getBridgeCfg: () => g_cfg.bridge,
+  isBusy: () => !!pendingSwitch,
+  ensureIface: ensureVirtualApIface,
+  afterUp: () => ensureDockerForwardRules(g_cfg.bridge.ifname, WIFI_IFACE),
+  reraise: async () => {
+    const b = g_cfg.bridge;
+    const r = await raiseHotspot({ ifname: b.ifname, conName: b.con_name, ssid: b.ssid,
+      password: b.password, band: b.band, channel: b.channel, autoconnect: true });
+    return r;
+  },
+});
+
+disarmWatchdog().then(bootFallback).then(() => { netwatch.start(); bridgewatch.start(); });
 bridgeStartup();

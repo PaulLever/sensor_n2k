@@ -254,3 +254,33 @@ exist yet:
 | Switched networks and now the board is back on the old one | The watchdog fired: you didn't press **Keep it** in time, or the new network didn't actually work. Both are the feature working. |
 | Setup AP never appears after a failed boot | `journalctl -u sensor-n2k-netconfig` — look for `raising setup access point`. If `auto_fallback.enabled` is `false` in `/etc/sensor_n2k/netconfig.json`, it is switched off. |
 | Duplicate `UNOQ-Setup 1`, `UNOQ-Setup 2` profiles | Shouldn't happen — `raiseHotspot()` deletes the same-named profile first. If it does, `nmcli con delete` the strays; the watchdog resolves profiles by name and duplicates make that ambiguous. |
+
+## Bridge watchdog and log (2.4 GHz bridge)
+
+`bridgewatch.js` (inside the Network service) watches the bridge access point (`ap0`, "UNOQ-Bridge").
+It exists because the bridge once went deaf for 7+ hours while NetworkManager still reported it
+"connected": the radio firmware had errored and the AP no longer heard clients.
+
+**Recovery.** It acts only when no client is associated, and either `ap0` is down, or a client seen in the
+last 72 h has been gone for 10 minutes, or a radio error was logged and no client has been there for 3 minutes.
+The wlan0 uplink (and Tailscale) is never touched. Steps, each waiting for a client to return (90 s):
+
+| Step | Action |
+|---|---|
+| 1 | bounce the bridge profile (`nmcli con down/up`) |
+| 2 | delete and recreate the `ap0` virtual interface (rebuilds the firmware AP) |
+| 3 | re-raise the whole hotspot profile + Docker forwarding rules |
+
+A deaf AP looks the same as a client that is switched off, so retries back off: 10 min, 20 min, 40 min ... capped at 2 h.
+A client returning resets the ladder.
+
+**Log.** `GET :3005/api/bridge/watch` (add `?detail=1` for the last hour of 15 s samples) shows associated
+stations (MAC, IP, signal), packet counters, every client join/leave with how long it had been away, uplink
+roams (the AP shares the radio with wlan0), kernel radio errors (ath10k), and every recovery step with whether it
+brought a client back. Events persist in `/etc/sensor_n2k/bridgewatch.json` with wall time and uptime.
+`POST :3005/api/bridge/watch/recover?step=1|2|3` runs a step by hand.
+`POST :3005/api/bridge/watch/expect?mac=aa:bb:cc:dd:ee:ff&label=name` registers a device that should always be on
+the bridge (never ages out), so a bridge that is already deaf is recognised.
+
+Tune with `bridge_watchdog` in `/etc/sensor_n2k/netconfig.json` (`missing_minutes`, `step_cooldown_minutes`,
+`max_backoff_minutes`, `enabled`, ...).
