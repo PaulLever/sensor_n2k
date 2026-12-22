@@ -159,6 +159,7 @@ docker run -d --name grafana --restart unless-stopped --network "$NET" \
   -e GF_SECURITY_ADMIN_USER=admin \
   -e GF_SECURITY_ADMIN_PASSWORD="$GRAFANA_ADMIN_PASSWORD" \
   -e GF_USERS_DEFAULT_THEME=dark \
+  -e GF_SERVER_ENABLE_GZIP=true \
   -e GF_ANALYTICS_REPORTING_ENABLED=false \
   -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
   -e GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/temperatures.json \

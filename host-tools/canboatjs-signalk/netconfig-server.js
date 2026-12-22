@@ -121,6 +121,10 @@ const DEFAULT_NETCONFIG = {
   link_watchdog: { ...NETWATCH_DEFAULTS },
   /* Bridge AP recovery watchdog + client/radio event log — see bridgewatch.js. */
   bridge_watchdog: { ...BRIDGEWATCH_DEFAULTS },
+  /* While the board is stuck in the (fallback) setup access point with nobody
+   * connected to it, periodically try to rejoin a saved network — see
+   * setupApRecoveryTick(). */
+  ap_recovery: { enabled: true, retry_minutes: 5 },
   /* Feature 4 (2.4GHz bridge AP) — off until the hardware spike in
    * wifiCapabilities() says the radio can do AP+STA concurrently, or
    * until a USB dongle is present as a separate ifname. */
@@ -150,12 +154,19 @@ function loadNetConfig() {
       const raw = JSON.parse(fs.readFileSync(NETCONFIG_FILE, 'utf8'));
       /* Shallow-merge each section so a config written by an older build
        * picks up newly-added keys instead of reading them as undefined. */
+      /* saveNetConfig() writes the whole config, so the old 20-minute reboot
+       * default got frozen into saved files. 20 was never a deliberate
+       * choice — move it to the new default (anything else is the user's). */
+      if (raw.link_watchdog && raw.link_watchdog.reboot_after_minutes === 20) {
+        raw.link_watchdog.reboot_after_minutes = NETWATCH_DEFAULTS.reboot_after_minutes;
+      }
       return {
         hotspot: { ...DEFAULT_NETCONFIG.hotspot, ...(raw.hotspot || {}) },
         auto_fallback: { ...DEFAULT_NETCONFIG.auto_fallback, ...(raw.auto_fallback || {}) },
         watchdog_seconds: raw.watchdog_seconds || DEFAULT_NETCONFIG.watchdog_seconds,
         link_watchdog: { ...DEFAULT_NETCONFIG.link_watchdog, ...(raw.link_watchdog || {}) },
         bridge_watchdog: { ...DEFAULT_NETCONFIG.bridge_watchdog, ...(raw.bridge_watchdog || {}) },
+        ap_recovery: { ...DEFAULT_NETCONFIG.ap_recovery, ...(raw.ap_recovery || {}) },
         bridge: { ...DEFAULT_NETCONFIG.bridge, ...(raw.bridge || {}) },
       };
     }
@@ -1107,6 +1118,7 @@ async function handleApi(req, res, url) {
       ok: true, ssid: g_cfg.hotspot.ssid, password: g_cfg.hotspot.password,
       gateway: HOTSPOT_GATEWAY, port: PORT,
     });
+    manualHotspot = true;          /* someone asked for it — do not auto-leave it */
     setTimeout(() => {
       startSetupHotspot().then(r => {
         if (!r.ok) console.error('[NETCFG] manual hotspot start failed:', r.error);
@@ -1117,6 +1129,7 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'POST' && url.pathname === '/api/hotspot/stop') {
     json(res, 200, { ok: true });
+    manualHotspot = false;
     setTimeout(() => { dropHotspot(g_cfg.hotspot.con_name); }, 500);
     return true;
   }
@@ -1765,6 +1778,79 @@ async function bridgeStartup() {
  * whatever it was guarding either succeeded (and we're running fine) or
  * failed (and NetworkManager's own autoconnect has had its turn). Firing
  * it now would yank a working network out from under a running board. */
+
+/* ------------------------------------------------------------------ */
+/* Setup-AP recovery                                                    */
+/* ------------------------------------------------------------------ */
+
+/* Why: the boot fallback raises the setup access point on wlan0 when no
+ * network can be joined within the timeout. If that happens because the
+ * upstream Wi-Fi is simply down (dock power cut), the board then sits in
+ * setup mode FOREVER — the link watchdog is deliberately hands-off in AP
+ * mode and nothing else looks for the real network again. Seen 2026-12-21:
+ * dock power outage -> link watchdog reboot -> fallback AP -> board never
+ * rejoined after the marina Wi-Fi came back, Tailscale and the bridge gone.
+ *
+ * So: while wlan0 hosts the SETUP AP (not one a person asked for), has no
+ * stations, and no switch is pending, try to rejoin a saved network every
+ * retry_minutes. If the attempt fails the setup AP is raised again. */
+let manualHotspot = false;
+let setupApActive = false;
+let apRecoveryLastTry = 0;
+let apRecoveryRunning = false;
+
+async function savedClientProfiles() {
+  const all = await savedWifiProfiles();
+  const out = [];
+  for (const p of all) {
+    if (p.name === g_cfg.hotspot.con_name || p.name === g_cfg.bridge.con_name) continue;
+    if (await isApProfile(p.name)) continue;
+    out.push(p.name);
+  }
+  return out;
+}
+
+async function setupApRecoveryTick() {
+  if (apRecoveryRunning) return;
+  apRecoveryRunning = true;
+  try {
+    const cfg = g_cfg.ap_recovery || {};
+    const active = await activeProfile();
+    setupApActive = !!active && await isApProfile(active);
+    if (!cfg.enabled || !setupApActive || manualHotspot || pendingSwitch) return;
+    if (active !== g_cfg.hotspot.con_name) return;           /* only OUR setup AP */
+    if (Date.now() - apRecoveryLastTry < (cfg.retry_minutes || 5) * 60000) return;
+
+    /* Someone connected to the setup AP is using it — never pull it away. */
+    const st = await run('/usr/sbin/iw', ['dev', WIFI_IFACE, 'station', 'dump']);
+    if (st.ok && /^Station /m.test(st.stdout)) return;
+
+    apRecoveryLastTry = Date.now();
+    const profiles = await savedClientProfiles();
+    if (!profiles.length) return;
+    netwatch.note('ap-recovery', `in setup AP mode with no clients — trying to rejoin ` +
+      `${profiles.map(p => '"' + p + '"').join(', ')}`);
+    await nm(['con', 'down', g_cfg.hotspot.con_name]);
+    for (const name of lastKnownGoodProfile && profiles.includes(lastKnownGoodProfile)
+      ? [lastKnownGoodProfile, ...profiles.filter(p => p !== lastKnownGoodProfile)] : profiles) {
+      const r = await nm(['con', 'up', name, 'ifname', WIFI_IFACE], { timeoutMs: 45000 });
+      if (r.ok) {
+        lastKnownGoodProfile = name;
+        setupApActive = false;
+        await scheduleAvahiRestart(5);
+        netwatch.note('ap-recovery', `rejoined "${name}" — left setup AP mode`);
+        return;
+      }
+    }
+    netwatch.note('ap-recovery', 'saved network not available yet — restoring the setup access point');
+    await startSetupHotspot();
+  } catch (e) {
+    console.error('[NETCFG] setup-AP recovery error:', e.message);
+  } finally {
+    apRecoveryRunning = false;
+  }
+}
+
 const netwatch = createNetWatch({
   run,
   iface: WIFI_IFACE,
@@ -1779,7 +1865,7 @@ const bridgewatch = createBridgeWatch({
   nm,
   getCfg: () => g_cfg.bridge_watchdog,
   getBridgeCfg: () => g_cfg.bridge,
-  isBusy: () => !!pendingSwitch,
+  isBusy: () => !!pendingSwitch || setupApActive,
   ensureIface: ensureVirtualApIface,
   afterUp: () => ensureDockerForwardRules(g_cfg.bridge.ifname, WIFI_IFACE),
   reraise: async () => {
@@ -1790,5 +1876,9 @@ const bridgewatch = createBridgeWatch({
   },
 });
 
-disarmWatchdog().then(bootFallback).then(() => { netwatch.start(); bridgewatch.start(); });
+disarmWatchdog().then(bootFallback).then(() => {
+  netwatch.start(); bridgewatch.start();
+  setInterval(setupApRecoveryTick, 30000);
+  setupApRecoveryTick();
+});
 bridgeStartup();

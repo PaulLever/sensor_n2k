@@ -216,7 +216,7 @@ Every 15 s it pings the default gateway on wlan0, then 1.1.1.1 / 8.8.8.8.
 | Gateway unreachable for 4 probes (~1 min) | 1. `nmcli con up` the current profile |
 | still down 90 s later | 2. Wi-Fi radio off/on, then reconnect |
 | still down 90 s later | 3. restart wpa_supplicant + NetworkManager (repeated every 10 min) |
-| down for 20 min and uptime > 30 min | reboot |
+| down for 6 h and uptime > 30 min | reboot (last resort for a stuck radio; `reboot_after_minutes`, 0 = never) |
 | Gateway fine, internet dead 5 min | re-associate once per 10 min (upstream fault, nothing else helps) |
 | Network fine, Tailscale not `Running` for 3 checks | restart tailscaled (once per 10 min) |
 
@@ -284,3 +284,12 @@ the bridge (never ages out), so a bridge that is already deaf is recognised.
 
 Tune with `bridge_watchdog` in `/etc/sensor_n2k/netconfig.json` (`missing_minutes`, `step_cooldown_minutes`,
 `max_backoff_minutes`, `enabled`, ...).
+
+## Setup access point recovery
+
+If no network can be joined at boot, the board raises its own setup access point (`UNOQ-Setup`). Before
+2026-12-22 it then stayed there until someone intervened (a dock power cut + the link watchdog's reboot left it
+stuck for a day). Now, while it is in that fallback mode with nobody connected to it, it tries to rejoin a saved
+network every 5 minutes (`ap_recovery.retry_minutes`; `ap_recovery.enabled`), restoring the setup AP if the
+attempt fails. An AP raised on purpose via the Network page is left alone. Attempts are logged in the
+`/api/netwatch` events (`ap-recovery`).

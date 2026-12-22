@@ -31,6 +31,7 @@ const APPS = [
   { id: 'netconfig', label: 'Network', port: 3005, path: '/' },
   { id: 'ota', label: 'Updates', port: 3006, path: '/' },
   { id: 'signalk', label: 'Signal K', port: 3000, path: '/' },
+  { id: 'temps', label: 'Temperatures', port: 80, path: '/temps' },
   { id: 'grafana', label: 'Grafana', port: 3020, path: '/' },
 ];
 
@@ -205,7 +206,7 @@ function navHtml(active) {
    * Signal K updates, unlike patching its UI) — going home is just
    * switching tabs instead of unwinding its history. */
   const links = APPS.map(a =>
-    `<a class="navlink${a.id === active ? ' active' : ''}" data-port="${a.port}" href="#"${(a.id === 'signalk' || a.id === 'grafana') ? ' target="_blank" rel="noopener"' : ''}>${a.label}</a>`
+    `<a class="navlink${a.id === active ? ' active' : ''}" data-port="${a.port}" data-path="${a.path}" href="#"${(a.id === 'signalk' || a.id === 'grafana') ? ' target="_blank" rel="noopener"' : ''}>${a.label}</a>`
   ).join('\n');
   return `<nav class="topnav"><div class="wrap">
 <span class="brand">UNO<span class="dot">Q</span> N2K</span>
@@ -213,7 +214,7 @@ ${links}
 </div></nav>
 <script>
 document.querySelectorAll('nav.topnav a.navlink[data-port]').forEach(function(a) {
-  a.href = '//' + location.hostname + ':' + a.dataset.port + '/';
+  a.href = '//' + location.hostname + ':' + a.dataset.port + (a.dataset.path || '/');
 });
 </script>`;
 }

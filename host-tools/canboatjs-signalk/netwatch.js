@@ -48,8 +48,10 @@ const DEFAULTS = {
   /* Gateway fine but internet dead this many probes in a row (20 = 5 min). */
   internet_fail_threshold: 20,
   internet_action_cooldown_minutes: 10,
-  /* 0 = never reboot. */
-  reboot_after_minutes: 20,
+  /* 0 = never reboot. 6 h: a reboot cannot fix a Wi-Fi network that is simply
+   * off (dock power cut), and it interrupts N2K/sensor data; it is only a last
+   * resort for a stuck radio that cannot associate with a visible AP. */
+  reboot_after_minutes: 360,
   min_uptime_minutes: 30,
   tailscale_restart: true,
 };
@@ -274,7 +276,8 @@ function createNetWatch({
     };
   }
 
-  return { start, stop, tick: safeTick, summary };
+  /* Let netconfig-server.js put its own entries in the same persisted log. */
+  return { start, stop, tick: safeTick, summary, note: event };
 }
 
 module.exports = { createNetWatch, DEFAULTS, mergeConfig };

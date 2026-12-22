@@ -18,6 +18,7 @@
 
 const http = require('http');
 const { SHARED_STYLE, navHtml } = require('./shared-ui');
+const temps = require('./temps');
 
 const PORT = 80;
 const ALARM_SERVER_URL = 'http://127.0.0.1:3002';
@@ -70,6 +71,7 @@ const APPS = [
   { label: 'Network', desc: 'WiFi setup, switching, setup access point', port: 3005 },
   { label: 'Updates', desc: 'App + Zephyr firmware updates and rollback', port: 3006 },
   { label: 'Signal K', desc: 'Marine data server / admin UI', port: 3000, newTab: true },
+  { label: 'Temperatures', desc: 'Fast 3-day engine and transmission temperature bars (works on a weak link)', port: 80, path: '/temps' },
   { label: 'Grafana', desc: '3-day engine and transmission temperature graphs', port: 3020, newTab: true },
 ];
 
@@ -80,7 +82,7 @@ function renderLinks() {
     const div = document.createElement('a');
     div.className = 'btn primary';
     div.style.cssText = 'display:block;padding:1em 1.2em;text-decoration:none;min-width:180px;flex:1';
-    div.href = '//' + location.hostname + ':' + a.port + '/';
+    div.href = '//' + location.hostname + ':' + a.port + (a.path || '/');
     // Signal K is third-party and not part of this nav — opens in a new
     // tab so getting back here is just switching tabs, not fighting its
     // own SPA navigation history with the back button. See shared-ui.js's
@@ -149,6 +151,8 @@ setInterval(refreshActive, 4000);
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+
+  if (await temps.handle(req, res, url)) return;
 
   if (req.method === 'GET' && url.pathname === '/api/active-alarms') {
     const r = await proxyJson('/api/alarms');

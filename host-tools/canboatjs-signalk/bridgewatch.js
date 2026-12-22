@@ -204,13 +204,14 @@ function createBridgeWatch({
     for (const [mac, x] of cur) {
       if (!present.has(mac)) {
         const known = persisted.clients[mac];
-        const gone = known ? fmtDur(now() - known.lastSeen) : null;
+        const gone = known && !known.neverSeen ? fmtDur(now() - known.lastSeen) : null;
         event('client-join', `${mac}${x.ip ? ' ' + x.ip : ''} associated` +
           `${x.signal != null ? ' (' + x.signal + ' dBm)' : ''}` +
-          `${gone ? ', last seen ' + gone + ' ago' : ', first time seen'}`);
+          `${gone ? ', last seen ' + gone + ' ago' : (known ? ', first association since it was registered (' + fmtDur(now() - known.firstSeen) + ' after registration)' : ', first time seen')}`);
       }
       persisted.clients[mac] = { lastSeen: now(), ip: x.ip || (persisted.clients[mac] || {}).ip || null,
-        signal: x.signal != null ? x.signal : null, firstSeen: (persisted.clients[mac] || {}).firstSeen || now() };
+        signal: x.signal != null ? x.signal : null, firstSeen: (persisted.clients[mac] || {}).firstSeen || now(),
+        expected: (persisted.clients[mac] || {}).expected, label: (persisted.clients[mac] || {}).label };
     }
     for (const [mac, x] of present) {
       if (!cur.has(mac)) {
@@ -377,7 +378,7 @@ function createBridgeWatch({
   function expectClient(mac, label) {
     mac = String(mac || '').toLowerCase();
     if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(mac)) return { ok: false, error: 'invalid MAC address' };
-    const c = persisted.clients[mac] || { firstSeen: now(), lastSeen: now(), ip: null, signal: null };
+    const c = persisted.clients[mac] || { firstSeen: now(), lastSeen: now(), ip: null, signal: null, neverSeen: true };
     c.expected = true;
     if (label) c.label = String(label).slice(0, 40);
     persisted.clients[mac] = c;
